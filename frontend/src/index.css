@@ -1,0 +1,90 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;700;800&family=JetBrains+Mono:wght@400;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body {
+    background: #F5F0E8;
+    background-image:
+      linear-gradient(rgba(0,0,0,0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,0,0,0.07) 1px, transparent 1px);
+    background-size: 44px 44px;
+    color: #000;
+    min-height: 100vh;
+  }
+    * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-thumb { background: #000; }
+}
+
+@layer components {
+ .neo-card {
+    @apply bg-white border-2 border-black;
+    box-shadow: 6px 6px 0px 0px #000;
+  }
+ .neo-card-yellow {
+    @apply bg-neo-yellow border- border-black;
+    box-shadow: 6px 6px 0px 0px #000;
+  }
+ .neo-badge {
+    @apply border-2 border-black px-2 py-1 font-bold uppercase text- tracking-wider;
+    box-shadow: 2px 2px 0px #000;
+  }
+ .neo-btn {
+    @apply border- border-black font-bold uppercase flex items-center gap-2 justify-center;
+    box-shadow: 4px 4px 0px #000;
+    transition: all 0.1s;
+  }
+ .neo-btn:active {
+    transform: translate(3px,3px);
+    box-shadow: 1px 1px 0px #000;
+  }
+ .neo-btn-yellow { @apply bg-neo-yellow; }
+ .neo-btn-black { @apply bg-black text-white; }
+ .neo-input {
+    @apply bg-transparent outline-none border-none font-mono w-full;
+  }
+ .rotate-n1 { transform: rotate(-1.5deg); }
+ .rotate-p2 { transform: rotate(1.5deg); }
+ .blink-cursor {
+    display: inline-block;
+    width: 2px; height: 18px;
+    background: #000;
+    animation: blink 1s step-start infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+ .skeleton {
+    @apply bg-neutral-300 animate-pulse;
+    border: 1px solid #000;
+  }
+
+  /* AI Report markdown */
+  .report-prose { @apply font-mono text-sm leading-relaxed; }
+  .report-prose h1,
+  .report-prose h2,
+  .report-prose h3 {
+    font-weight: 900;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 3px solid #000;
+    padding-bottom: 6px;
+    margin: 32px 0 12px;
+    display: block;
+    clear: both;
+  }
+
+  .report-prose h1 { font-size: 1.25rem; }
+  .report-prose h2 { font-size: 1.1rem; }
+  .report-prose h3 { font-size: 0.95rem; }
+
+  .report-prose p  { margin-bottom: 14px; line-height: 1.8; }
+  .report-prose ul { @apply list-disc pl-5 mb-3; }
+  .report-prose pre {
+    @apply bg-[#111] text-[#FFE600] border-2 border-black p-4 overflow-x-auto text-xs my-3;
+  }
+  .report-prose code {
+    @apply bg-[#FFE600] border border-black px-1 text-xs font-bold;
+  }
+}

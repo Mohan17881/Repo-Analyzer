@@ -1,0 +1,17 @@
+.env
+# secrets
+.env
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.venv/
+env/
+*.log
+
+# node if you have frontend in same repo
+node_modules/
+dist/
