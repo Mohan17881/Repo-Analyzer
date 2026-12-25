@@ -193,23 +193,83 @@ def _dev_mode() -> bool:
 # ── App ───────────────────────────────────────────────────────────────────────
 app = FastAPI(title="GitHub Repo Analyzer", version="1.0.0")
 
+
+def _allowed_origins() -> list[str]:
+    """
+    Comma-separated ALLOWED_ORIGINS env var -> allowlist.
+
+    load_dotenv() above guarantees .env values are loaded before this runs;
+    on Vercel the values come from project environment variables. Missing
+    variable means an empty allowlist (no browser origin is permitted),
+    never a wildcard.
+    """
+    raw = os.getenv("ALLOWED_ORIGINS") or ""
+    return [entry.strip() for entry in raw.split(",") if entry.strip()]
+
+
+ALLOWED_ORIGINS = _allowed_origins()
+
+
+class _UnhandledExceptionMiddleware:
+    """
+    Catch-all for unhandled errors, registered inside CORSMiddleware so its
+    500 responses still pass through CORS and carry Access-Control-Allow-Origin
+    for allowed origins (the default Exception handler sits outside user
+    middleware and its responses would miss CORS headers). Logs the full
+    traceback (redacted by the logging filter) and returns a generic body.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_wrapper(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except HTTPException:
+            raise
+        except Exception:
+            if response_started:
+                raise
+            logger.exception("unhandled_exception path=%s", scope.get("path", ""))
+            response = JSONResponse(
+                status_code=500, content={"detail": "Internal server error."}
+            )
+            await response(scope, receive, send)
+
+
+# The frontend only POSTs JSON to /analyze (plus GET /health); it sends no
+# credentials, cookies, or custom headers. Restrict CORS accordingly.
+app.add_middleware(_UnhandledExceptionMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 _redis_url, _redis_token = _redis_config()
 logger.info(
     "app_initialized redis_configured=%s groq_configured=%s github_configured=%s "
-    "production=%s rate_limit_fail_open=%s",
+    "production=%s rate_limit_fail_open=%s cors_origins=%s",
     bool(_redis_url and _redis_token),
     bool(os.getenv("GROQ_API_KEY") or os.getenv("OPENAI_API_KEY")),
     bool(os.getenv("GITHUB_TOKEN")),
     _is_production(),
     _dev_mode(),
+    len(ALLOWED_ORIGINS),
 )
 
 
@@ -220,11 +280,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception):
-    # Full traceback to server logs; generic body to the client (no internals).
-    logger.exception("unhandled_exception path=%s", request.url.path)
-    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+# Unhandled (non-HTTP) exceptions are logged and returned as a safe JSON 500
+# by _UnhandledExceptionMiddleware above, inside CORS (see its docstring).
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

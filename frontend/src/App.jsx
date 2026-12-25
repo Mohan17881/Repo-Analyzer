@@ -7,7 +7,18 @@ import {
   Zap, ExternalLink, ArrowRight, Search, ChevronRight
 } from 'lucide-react'
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+// Backend base URL comes from VITE_API_URL (see frontend/.env.example):
+// .env.development for `npm run dev`, .env.production for `npm run build`.
+// Real environment variables (e.g. set in Netlify) take precedence over files.
+const API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '')
+
+if (!API_BASE) {
+  throw new Error(
+    'VITE_API_URL is not configured. Set VITE_API_URL in frontend/.env.development ' +
+    '(local development), frontend/.env.production (production builds), or in your ' +
+    'hosting provider environment (for example Netlify). See frontend/.env.example.'
+  )
+}
 const EXAMPLE_URL = 'https://github.com/koolkishan/chat-app-react-nodejs'
 
 /* ─────────────────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import contextlib
 import io
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -19,6 +20,12 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND))
+
+# CORS tests require the production allowlist; set it before importing main
+# (load_dotenv does not override variables already present in the env).
+os.environ["ALLOWED_ORIGINS"] = (
+    "http://localhost:5173,https://github-repoanalyzer.netlify.app"
+)
 
 import httpx  # noqa: E402
 import main  # noqa: E402
@@ -414,6 +421,132 @@ with env_with(**PROD_ENV):
     check("health_shape", j.get("status") == "ok"
           and {"redis", "groq", "github", "production", "rate_limit_fail_open"} <= set(cfg)
           and all(isinstance(v, bool) for v in cfg.values()), str(cfg))
+
+# ── CORS allowlist ────────────────────────────────────────────────────────────
+
+LOCAL = "http://localhost:5173"
+NETLIFY = "https://github-repoanalyzer.netlify.app"
+EVIL = "https://evil.example.com"
+ACAO = "access-control-allow-origin"
+
+
+def preflight(c, origin):
+    return c.options(
+        "/analyze",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+
+
+check("cors_allowlist_parsed_from_env",
+      main.ALLOWED_ORIGINS == [LOCAL, NETLIFY], main.ALLOWED_ORIGINS)
+
+with env_with(ALLOWED_ORIGINS="  http://a.example , ,https://b.example ,"):
+    check("cors_parse_strips_whitespace_and_empties",
+          main._allowed_origins() == ["http://a.example", "https://b.example"],
+          main._allowed_origins())
+with env_with(ALLOWED_ORIGINS=None):
+    check("cors_missing_env_empty_allowlist", main._allowed_origins() == [])
+
+with env_with(**PROD_ENV), use_redis(CountingRedis()):
+    c = client()
+    r = preflight(c, LOCAL)
+    check("cors_preflight_localhost_200", r.status_code == 200, r.status_code)
+    check("cors_preflight_localhost_origin_echoed", r.headers.get(ACAO) == LOCAL,
+          r.headers.get(ACAO))
+    check("cors_preflight_methods_restricted",
+          "POST" in r.headers.get("access-control-allow-methods", "")
+          and "DELETE" not in r.headers.get("access-control-allow-methods", ""),
+          r.headers.get("access-control-allow-methods"))
+    check("cors_preflight_headers_restricted",
+          "content-type" in r.headers.get("access-control-allow-headers", "").lower()
+          and "authorization" not in r.headers.get("access-control-allow-headers", "").lower(),
+          r.headers.get("access-control-allow-headers"))
+    check("cors_credentials_not_allowed",
+          r.headers.get("access-control-allow-credentials") is None)
+
+    r = preflight(c, NETLIFY)
+    check("cors_preflight_netlify_200", r.status_code == 200
+          and r.headers.get(ACAO) == NETLIFY, r.status_code)
+
+    r = preflight(c, EVIL)
+    check("cors_preflight_untrusted_denied", r.status_code == 400
+          and r.headers.get(ACAO) is None, f"{r.status_code} acao={r.headers.get(ACAO)}")
+
+    # Simple (non-preflight) requests: allowed origins get ACAO, others don't.
+    r = c.get("/health", headers={"Origin": LOCAL})
+    check("cors_simple_localhost_allowed", r.headers.get(ACAO) == LOCAL,
+          r.headers.get(ACAO))
+    r = c.get("/health", headers={"Origin": EVIL})
+    check("cors_simple_untrusted_no_permission", r.headers.get(ACAO) is None,
+          r.headers.get(ACAO))
+    check("cors_simple_untrusted_still_served", r.status_code == 200, r.status_code)
+
+# Error responses must carry CORS headers for allowed origins (429/502/503/500).
+with env_with(**PROD_ENV), use_redis(FullRedis()):
+    r = client().post("/analyze", json=URL, headers={"Origin": LOCAL})
+    check("cors_429_has_allow_origin", r.status_code == 429
+          and r.headers.get(ACAO) == LOCAL, f"{r.status_code} {r.headers.get(ACAO)}")
+
+
+async def meta_502(owner, repo):
+    raise HTTPException(
+        status_code=502, detail="GitHub API is unavailable. Please try again later."
+    )
+
+
+with env_with(**PROD_ENV), use_redis(CountingRedis()), \
+     mock.patch.object(main, "get_repo_metadata", meta_502):
+    r = client().post("/analyze", json=URL, headers={"Origin": NETLIFY})
+    check("cors_502_has_allow_origin", r.status_code == 502
+          and r.headers.get(ACAO) == NETLIFY, f"{r.status_code} {r.headers.get(ACAO)}")
+
+with env_with(**PROD_ENV), use_redis(RaisingRedis()):
+    r = client().post("/analyze", json=URL, headers={"Origin": LOCAL})
+    check("cors_503_has_allow_origin", r.status_code == 503
+          and r.headers.get(ACAO) == LOCAL, f"{r.status_code} {r.headers.get(ACAO)}")
+
+
+def boom_analyze(contents, texts):
+    raise RuntimeError("kaboom")
+
+
+with env_with(**PROD_ENV), use_redis(CountingRedis()), mocked_upstream(), \
+     mock.patch.object(main, "analyze_repo", boom_analyze):
+    r = client().post("/analyze", json=URL, headers={"Origin": LOCAL})
+    check("cors_500_has_allow_origin", r.status_code == 500
+          and r.headers.get(ACAO) == LOCAL
+          and r.json().get("detail") == "Internal server error.",
+          f"{r.status_code} {r.headers.get(ACAO)} {r.text[:120]}")
+    r = client().post("/analyze", json=URL, headers={"Origin": EVIL})
+    check("cors_500_untrusted_no_allow_origin", r.status_code == 500
+          and r.headers.get(ACAO) is None, f"{r.status_code} {r.headers.get(ACAO)}")
+
+# Missing ALLOWED_ORIGINS (fresh interpreter, var removed) must not permit
+# arbitrary origins. (Relies on backend/.env not defining ALLOWED_ORIGINS.)
+_missing_env_code = (
+    "import main\n"
+    "from fastapi.testclient import TestClient\n"
+    "assert main.ALLOWED_ORIGINS == [], main.ALLOWED_ORIGINS\n"
+    "c = TestClient(main.app, raise_server_exceptions=False)\n"
+    "r = c.options('/analyze', headers={'Origin': 'http://localhost:5173',"
+    " 'Access-Control-Request-Method': 'POST'})"
+    "\nassert 'access-control-allow-origin' not in r.headers, dict(r.headers)\n"
+    "r = c.get('/health', headers={'Origin': 'https://github-repoanalyzer.netlify.app'})"
+    "\nassert 'access-control-allow-origin' not in r.headers, dict(r.headers)\n"
+    "print('MISSING_ENV_OK')\n"
+)
+_clean_env = {k: v for k, v in os.environ.items() if k != "ALLOWED_ORIGINS"}
+_proc = subprocess.run(
+    [sys.executable, "-c", _missing_env_code],
+    cwd=str(BACKEND), env=_clean_env, capture_output=True, text=True, timeout=120,
+)
+check("cors_missing_env_no_wildcard_subprocess",
+      _proc.returncode == 0 and "MISSING_ENV_OK" in _proc.stdout,
+      (_proc.stdout + _proc.stderr)[-300:])
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
