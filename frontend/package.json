@@ -7,14 +7,21 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "npm run build && node smoke.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "@fontsource/space-mono": "^5.3.1",
     "axios": "^1.18.1",
+    "highlight.js": "^11.13.0",
     "lucide-react": "^1.24.0",
+    "motion": "^15.0.3",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "simple-icons": "^16.41.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.17",
@@ -22,7 +29,9 @@
     "@vitejs/plugin-react": "^6.0.3",
     "autoprefixer": "^10.5.3",
     "oxlint": "^1.71.0",
+    "playwright": "^1.66.1",
     "postcss": "^8.5.19",
+    "prettier": "^3.10.3",
     "tailwindcss": "^3.4.19",
     "vite": "^8.1.1"
   }
